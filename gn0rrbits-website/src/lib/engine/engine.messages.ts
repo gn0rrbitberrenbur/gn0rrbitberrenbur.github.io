@@ -1,10 +1,12 @@
 export type Player = 'black' | 'white';
+export type GameMode = 'freestyle' | 'standard';
 
 export interface GameSettings {
     humanColor: Player;
+    gameMode: GameMode;
     boardSize: number;
     searchTimeMs: number;
-    debugIntervalMs: number;
+    metricsIntervalMs: number;
     maxDepth: number;
     maxNodes: number;
     ttSizeBytes: number;
@@ -16,6 +18,13 @@ export function validateSettings(settings: GameSettings): string | null {
         settings.humanColor !== 'white'
     ) {
         return 'Choose a player color.';
+    }
+
+    if (
+        settings.gameMode !== 'freestyle' &&
+        settings.gameMode !== 'standard'
+    ) {
+        return 'Choose a valid game mode.';
     }
 
     if (
@@ -35,11 +44,11 @@ export function validateSettings(settings: GameSettings): string | null {
     }
 
     if (
-        !Number.isInteger(settings.debugIntervalMs) ||
-        settings.debugIntervalMs < 1 ||
-        settings.debugIntervalMs > 60000
+        !Number.isInteger(settings.metricsIntervalMs) ||
+        settings.metricsIntervalMs < 1 ||
+        settings.metricsIntervalMs > 60000
     ) {
-        return 'Debug interval must be between 1 and 60000 ms.';
+        return 'Metrics interval must be between 1 and 60000 ms.';
     }
 
     if (
@@ -102,12 +111,12 @@ export type UiToWorker =
     | { type: 'init'; settings: GameSettings }
     | { type: 'begin' }
     | { type: 'turn'; row: number; col: number }
-    | { type: 'toggle-debug' };
+    | { type: 'toggle-metrics' };
 
 export type WorkerToUi =
     | { type: 'ready'; engineInfo: EngineInfo }
     | { type: 'move'; row: number; col: number }
-    | { type: 'debug-state'; enabled: boolean }
+    | { type: 'metrics-state'; enabled: boolean }
     | { type: 'metrics'; metrics: SearchMetrics }
     | { type: 'metrics-error'; message: string }
     | { type: 'log'; stream: 'stdout' | 'stderr'; text: string }
