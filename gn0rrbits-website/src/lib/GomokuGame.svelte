@@ -1026,8 +1026,9 @@
 
     @media (max-width: 640px) {
         .game-shell {
+            grid-template-columns: minmax(0, 1fr);
             min-height: auto;
-            padding: 1rem 0.75rem 2rem;
+            padding: 1rem 0 2rem;
             align-content: start;
         }
 
@@ -1051,6 +1052,7 @@
         .panel {
             width: 100%;
             box-sizing: border-box;
+            padding-inline: 0.5rem;
         }
 
         .menu-panel {
@@ -1058,13 +1060,12 @@
         }
 
         .board-frame {
-            overflow-x: auto;
+            container-type: inline-size;
             padding: 0.5rem 0;
         }
 
         :global(.site-theme .board) {
-            max-width: 100%;
-            width: min(100vw - 2rem, 420px);
+            --cell: min(32px, calc((100cqw - 4px) / var(--size))) !important;
         }
 
         .debug-heading {

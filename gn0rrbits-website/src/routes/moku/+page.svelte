@@ -16,4 +16,10 @@
     margin: 2rem auto;
     padding: 0 1rem;
   }
+
+  @media (max-width: 640px) {
+    .page {
+      padding: 0 0.5rem;
+    }
+  }
 </style>
