@@ -152,22 +152,42 @@ function sendCommand(command: string): string[] {
     return lines;
 }
 
-function toggleDebug(): void {
+function toggleMetrics(): void {
     if (!settings) {
         throw new Error('Gamesettings are missing.');
     }
 
-    const lines = sendCommand(
-        `DEBUG_OUTPUT ${settings.debugIntervalMs}`
-    );
+    let lines: string[];
+    let command = 'METRICS';
 
-    if (lines.includes('DEBUG_OUTPUT True')) {
-        post({ type: 'debug-state', enabled: true });
-    } else if (lines.includes('DEBUG_OUTPUT False')) {
-        post({ type: 'debug-state', enabled: false });
+    try {
+        lines = sendCommand(
+            `${command} ${settings.metricsIntervalMs}`
+        );
+    } catch (error) {
+        if (!(error instanceof Error) || error.message !== 'UNKNOWN METRICS') {
+            throw error;
+        }
+
+        if (settings.gameMode !== 'freestyle') {
+            throw new Error(
+                'Standard mode requires a WASM build with the current Moku rule protocol.'
+            );
+        }
+
+        command = 'DEBUG_OUTPUT';
+        lines = sendCommand(
+            `${command} ${settings.metricsIntervalMs}`
+        );
+    }
+
+    if (lines.includes(`${command} True`)) {
+        post({ type: 'metrics-state', enabled: true });
+    } else if (lines.includes(`${command} False`)) {
+        post({ type: 'metrics-state', enabled: false });
     } else {
         throw new Error(
-            `Unexpected answer to DEBUG_OUTPUT: ${lines.join(' ')}`
+            `Unexpected answer to ${command}: ${lines.join(' ')}`
         );
     }
 }
@@ -222,13 +242,15 @@ async function initialize(config: GameSettings): Promise<void> {
         throw new Error('Engine has not confirmed the game start.');
     }
 
-    // Das Protokoll zieht 500 ms vom angegebenen Turn-Timeout ab.
     sendCommand(`INFO timeout_turn ${settings.searchTimeMs + 500}`);
     sendCommand(`INFO depth ${settings.maxDepth}`);
     sendCommand(`INFO max_nodes ${settings.maxNodes}`);
     sendCommand(`INFO max_memory ${settings.ttSizeBytes}`);
+    sendCommand(
+        `INFO rule ${settings.gameMode === 'standard' ? 1 : 0}`
+    );
 
-    toggleDebug();
+    toggleMetrics();
 
     const engineInfo = readEngineInfo();
 
@@ -294,8 +316,8 @@ async function handleMessage(message: UiToWorker): Promise<void> {
                 requestMove(`TURN ${message.col},${message.row}`);
                 break;
 
-            case 'toggle-debug':
-                toggleDebug();
+            case 'toggle-metrics':
+                toggleMetrics();
                 break;
         }
     } catch (error) {

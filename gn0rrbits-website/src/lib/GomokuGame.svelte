@@ -5,6 +5,7 @@
     import {
         validateSettings,
         type EngineInfo,
+        type GameMode,
         type GameSettings,
         type Player,
         type SearchMetrics,
@@ -12,16 +13,21 @@
         type WorkerToUi,
     } from "./engine/engine.messages";
 
+    type GameMove = { row: number; col: number; player: Player; move: number };
+
     let game = $state<ReturnType<typeof Gomoku>>();
+    let board = $state<(Player | null)[][] | undefined>();
+    let history = $state<GameMove[]>([]);
     let engineWorker: Worker | undefined;
 
     let screen = $state<"menu" | "game">("menu");
 
     let draft = $state<GameSettings>({
         humanColor: "black",
+        gameMode: "freestyle",
         boardSize: 15,
         searchTimeMs: 2000,
-        debugIntervalMs: 50,
+        metricsIntervalMs: 50,
         maxDepth: 12,
         maxNodes: 0,
         ttSizeBytes: 0,
@@ -29,9 +35,10 @@
 
     let settings = $state<GameSettings>({
         humanColor: "black",
+        gameMode: "freestyle",
         boardSize: 15,
         searchTimeMs: 2000,
-        debugIntervalMs: 50,
+        metricsIntervalMs: 50,
         maxDepth: 12,
         maxNodes: 0,
         ttSizeBytes: 0,
@@ -45,8 +52,8 @@
     let failed = $state(false);
     let winner = $state<Player | null>(null);
     let current = $state<Player>("black");
-    let debugEnabled = $state(false);
-    let debugPending = $state(false);
+    let liveMetricsEnabled = $state(false);
+    let metricsPending = $state(false);
     let status = $state("");
 
     let metrics = $state<SearchMetrics | null>(null);
@@ -58,6 +65,12 @@
 
     function colorName(color: Player): string {
         return color === "black" ? "Black" : "White";
+    }
+
+    function gameModeName(mode: GameMode): string {
+        return mode === "standard"
+            ? "Standard · exactly five"
+            : "Freestyle · five or more";
     }
 
     function formatNumber(value: number | null | undefined): string {
@@ -161,7 +174,7 @@
     function fail(message: string): void {
         failed = true;
         locked = true;
-        debugPending = false;
+        metricsPending = false;
         status = message;
         console.error(message);
         stopWorker();
@@ -196,9 +209,9 @@
                 }
                 break;
 
-            case "debug-state":
-                debugEnabled = message.enabled;
-                debugPending = false;
+            case "metrics-state":
+                liveMetricsEnabled = message.enabled;
+                metricsPending = false;
                 break;
 
             case "metrics":
@@ -262,10 +275,12 @@
         failed = false;
         winner = null;
         current = "black";
-        debugEnabled = false;
-        debugPending = false;
+        liveMetricsEnabled = false;
+        metricsPending = false;
         metrics = null;
         metricsWarning = "";
+        board = undefined;
+        history = [];
         status = "WASM Engine is loading...";
         engineInfo = null;
         screen = "game";
@@ -321,10 +336,12 @@
         locked = true;
         ended = false;
         failed = false;
-        debugPending = false;
+        metricsPending = false;
         metrics = null;
         metricsWarning = "";
         menuError = "";
+        board = undefined;
+        history = [];
     }
 
     function handleMove(move: {
@@ -368,10 +385,44 @@
     }
 
     function handleWin(player: Player): void {
+        if (settings.gameMode === "standard") {
+            const lastMove = history.at(-1);
+            if (!lastMove || !hasExactFive(lastMove)) {
+                winner = null;
+                current = player === "black" ? "white" : "black";
+                return;
+            }
+        }
+
         ended = true;
         locked = true;
 
         status = player === settings.humanColor ? "You win!" : "Engine wins!";
+    }
+
+    function hasExactFive(move: GameMove): boolean {
+        const stone = board?.[move.row]?.[move.col];
+        if (!stone) return false;
+
+        const directions = [
+            [0, 1],
+            [1, 0],
+            [1, 1],
+            [1, -1],
+        ];
+        return directions.some(([dr, dc]) => {
+            let count = 1;
+            for (const sign of [-1, 1]) {
+                let row = move.row + dr * sign;
+                let col = move.col + dc * sign;
+                while (board?.[row]?.[col] === stone) {
+                    count += 1;
+                    row += dr * sign;
+                    col += dc * sign;
+                }
+            }
+            return count === 5;
+        });
     }
 
     function handleDraw(): void {
@@ -380,13 +431,13 @@
         status = "Draw";
     }
 
-    function toggleDebug(): void {
-        if (!ready || locked || failed || debugPending || !engineWorker) {
+    function toggleMetrics(): void {
+        if (!ready || locked || failed || metricsPending || !engineWorker) {
             return;
         }
 
-        debugPending = true;
-        send({ type: "toggle-debug" });
+        metricsPending = true;
+        send({ type: "toggle-metrics" });
     }
 </script>
 
@@ -426,10 +477,10 @@
                 <button onclick={returnToMenu}>New Game</button>
 
                 <button
-                    onclick={toggleDebug}
-                    disabled={!ready || locked || failed || debugPending}
+                    onclick={toggleMetrics}
+                    disabled={!ready || locked || failed || metricsPending}
                 >
-                    Debug {debugEnabled ? "off" : "on"}
+                    Live metrics {liveMetricsEnabled ? "off" : "on"}
                 </button>
             </div>
         {/if}
@@ -449,6 +500,18 @@
                 </label>
 
                 <label>
+                    Game mode
+                    <select bind:value={draft.gameMode}>
+                        <option value="freestyle">
+                            Freestyle · five or more in a row
+                        </option>
+                        <option value="standard">
+                            Standard · exactly five in a row
+                        </option>
+                    </select>
+                </label>
+
+                <label>
                     Board size
                     <input
                         type="number"
@@ -463,7 +526,9 @@
 
                 <details class="dev-options">
                     <summary>
-                        <span class="dev-options-arrow" aria-hidden="true">▶</span>
+                        <span class="dev-options-arrow" aria-hidden="true">
+                            ▶
+                        </span>
                         <span>devoptions</span>
                     </summary>
 
@@ -482,16 +547,18 @@
                         </label>
 
                         <label>
-                            Debug interval (ms)
+                            Metrics interval (ms)
                             <input
                                 type="number"
                                 min="1"
                                 max="60000"
                                 step="1"
                                 required
-                                bind:value={draft.debugIntervalMs}
+                                bind:value={draft.metricsIntervalMs}
                             />
-                            <small>Progress updates at least after this interval.</small>
+                            <small>
+                                Progress updates at least after this interval.
+                            </small>
                         </label>
 
                         <label>
@@ -504,7 +571,9 @@
                                 required
                                 bind:value={draft.maxDepth}
                             />
-                            <small>1 to 20 plies. Time limits may stop earlier.</small>
+                            <small>
+                                1 to 20 plies. Time limits may stop earlier.
+                            </small>
                         </label>
 
                         <label>
@@ -527,17 +596,20 @@
                                 <option value={16 * 1024 * 1024}>16 MiB</option>
                                 <option value={32 * 1024 * 1024}>32 MiB</option>
                                 <option value={64 * 1024 * 1024}>64 MiB</option>
-                                <option value={128 * 1024 * 1024}>128 MiB</option>
-                                <option value={256 * 1024 * 1024}>256 MiB · capped at default</option>
+                                <option value={128 * 1024 * 1024}>
+                                    128 MiB
+                                </option>
+                                <option value={256 * 1024 * 1024}>
+                                    256 MiB · capped at default
+                                </option>
                             </select>
-                            <small>Entry storage is rounded down to a power-of-two size.</small>
+                            <small>
+                                Entry storage is rounded down to a power-of-two
+                                size.
+                            </small>
                         </label>
                     </div>
                 </details>
-
-                <p class="hint">
-                    Black starts. At least five connected stones win.
-                </p>
 
                 {#if menuError}
                     <p class="warning" role="alert">{menuError}</p>
@@ -552,20 +624,30 @@
 
             <p class="game-summary">
                 {settings.boardSize} × {settings.boardSize}
-                · Search time: {formatNumber(settings.searchTimeMs)} ms
-                · Max depth: {settings.maxDepth}
-                · Max nodes: {settings.maxNodes === 0 ? "unlimited" : formatNumber(settings.maxNodes)}
-                · TT: {settings.ttSizeBytes === 0 ? "default" : `${settings.ttSizeBytes / 1024 / 1024} MiB budget`}
-                · Debug interval: {formatNumber(settings.debugIntervalMs)} ms
+                · Mode: {gameModeName(settings.gameMode)}
+                · Search time: {formatNumber(settings.searchTimeMs)} ms · Max depth:
+                {settings.maxDepth}
+                · Max nodes: {settings.maxNodes === 0
+                    ? "unlimited"
+                    : formatNumber(settings.maxNodes)}
+                · TT: {settings.ttSizeBytes === 0
+                    ? "default"
+                    : `${settings.ttSizeBytes / 1024 / 1024} MiB budget`}
+                · Metrics interval: {formatNumber(settings.metricsIntervalMs)} ms
             </p>
 
-            <div class="board-frame" style={`--board-size: ${settings.boardSize}`}>
+            <div
+                class="board-frame"
+                style={`--board-size: ${settings.boardSize}`}
+            >
                 <Gomoku
                     class="site-theme"
                     bind:this={game}
                     bind:locked
                     bind:winner
                     bind:current
+                    bind:board
+                    bind:history
                     size={settings.boardSize}
                     onMove={handleMove}
                     onWin={handleWin}
@@ -578,11 +660,15 @@
             <summary>
                 <div class="summary-content">
                     <div class="metrics-summary-title">
-                        <span class="metrics-options-arrow" aria-hidden="true">▶</span>
+                        <span class="metrics-options-arrow" aria-hidden="true">
+                            ▶
+                        </span>
                         <span>Search Statistics</span>
                     </div>
-                    <span class="debug-state" class:active={debugEnabled}>
-                        {debugEnabled ? "Live metrics on" : "Live metrics off"}
+                    <span class="debug-state" class:active={liveMetricsEnabled}>
+                        {liveMetricsEnabled
+                            ? "Live metrics on"
+                            : "Live metrics off"}
                     </span>
                 </div>
             </summary>
@@ -594,7 +680,7 @@
 
                 <div class="debug-heading">
                     <p>
-                        {#if !debugEnabled}
+                        {#if !liveMetricsEnabled}
                             Live metrics disabled.
                         {:else if metrics?.event === "search_progress"}
                             Search running · Values are being updated.
@@ -666,7 +752,10 @@
         color: var(--text);
         padding: 0.7rem 1.1rem;
         cursor: pointer;
-        transition: transform 0.15s ease, border-color 0.15s ease, background 0.15s ease;
+        transition:
+            transform 0.15s ease,
+            border-color 0.15s ease,
+            background 0.15s ease;
     }
 
     .controls button:hover,
@@ -802,7 +891,9 @@
         background: var(--board-bg);
         border: 2px solid var(--board-border);
         border-radius: 0.65rem;
-        box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.08), 0 14px 30px rgba(0, 0, 0, 0.12);
+        box-shadow:
+            inset 0 0 0 1px rgba(255, 255, 255, 0.08),
+            0 14px 30px rgba(0, 0, 0, 0.12);
     }
 
     :global(.site-theme .tile) {
